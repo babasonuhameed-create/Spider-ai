@@ -53,6 +53,18 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          # Helpful check for files often skipped when uploading folders via GitHub Web UI.
+          if [ ! -f ".env.example" ]; then
+            echo "::error::Missing .env.example at repository root (required by the Secrets Gradle Plugin in app/build.gradle.kts). Upload hidden dotfiles including .env.example."
+            exit 1
+          fi
+          if [ ! -f "app/google-services.json" ]; then
+            echo "::warning::app/google-services.json is missing from the repository checkout; Firebase features will require it at runtime."
+          fi
+
           SDKMANAGER=""
           if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
@@ -80,9 +92,17 @@ jobs:
             echo "::warning::Initial sdkmanager --licenses exited non-zero; continuing."
           fi
 
-          # Check if either android-37 or android-37.0 is already installed.
+          HAS_PLATFORM="no"
           if [ -d "$SDK_ROOT/platforms/android-37.0" ] || [ -d "$SDK_ROOT/platforms/android-37" ]; then
-            echo "Android SDK Platform 37 is already installed."
+            HAS_PLATFORM="yes"
+          fi
+          HAS_BUILD_TOOLS="no"
+          if [ -d "$SDK_ROOT/build-tools/37.0.0" ]; then
+            HAS_BUILD_TOOLS="yes"
+          fi
+
+          if [ "$HAS_PLATFORM" = "yes" ] && [ "$HAS_BUILD_TOOLS" = "yes" ] && [ -d "$SDK_ROOT/platform-tools" ]; then
+            echo "Android SDK Platform 37, Build-Tools 37.0.0, and platform-tools are already installed."
             exit 0
           fi
 
@@ -97,37 +117,44 @@ jobs:
 
           # Query available API 37 packages instead of hardcoding a single package string.
           LIST_OUT="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
-          PLATFORM_PKG=""
-          if echo "$LIST_OUT" | grep -qE '^[[:space:]]*platforms;android-37\.0([[:space:]|]|$)'; then
-            PLATFORM_PKG="platforms;android-37.0"
-          elif echo "$LIST_OUT" | grep -qE '^[[:space:]]*platforms;android-37([[:space:]|]|$)'; then
-            PLATFORM_PKG="platforms;android-37"
-          else
-            PLATFORM_PKG="$(echo "$LIST_OUT" | grep -oE 'platforms;android-37(\.[0-9]+)?' | head -n 1 || true)"
+          PACKAGES=()
+          if [ ! -d "$SDK_ROOT/platform-tools" ]; then
+            PACKAGES+=("platform-tools")
           fi
-
-          BUILD_TOOLS_PKG=""
-          if echo "$LIST_OUT" | grep -qE '^[[:space:]]*build-tools;37\.0\.0([[:space:]|]|$)'; then
-            BUILD_TOOLS_PKG="build-tools;37.0.0"
-          else
-            BUILD_TOOLS_PKG="$(echo "$LIST_OUT" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | sort -u | tail -n 1 || true)"
-          fi
-
-          echo "Discovered API 37 packages: platform=${PLATFORM_PKG:-<none>} build-tools=${BUILD_TOOLS_PKG:-<none>}"
-
-          if [ -n "$PLATFORM_PKG" ]; then
-            if [ -n "$BUILD_TOOLS_PKG" ]; then
-              if ! (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG" "$BUILD_TOOLS_PKG"); then
-                echo "::warning::Failed installing $PLATFORM_PKG + $BUILD_TOOLS_PKG; trying $PLATFORM_PKG alone."
-                (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG") || \
-                  echo "::warning::sdkmanager could not install $PLATFORM_PKG; letting Gradle attempt auto-download."
-              fi
+          if [ "$HAS_PLATFORM" = "no" ]; then
+            if echo "$LIST_OUT" | grep -qE '^[[:space:]]*platforms;android-37\.0([[:space:]|]|$)'; then
+              PACKAGES+=("platforms;android-37.0")
+            elif echo "$LIST_OUT" | grep -qE '^[[:space:]]*platforms;android-37([[:space:]|]|$)'; then
+              PACKAGES+=("platforms;android-37")
             else
-              (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG") || \
-                echo "::warning::sdkmanager could not install $PLATFORM_PKG; letting Gradle attempt auto-download."
+              FOUND_PLAT="$(echo "$LIST_OUT" | grep -oE 'platforms;android-37(\.[0-9]+)?' | head -n 1 || true)"
+              if [ -n "$FOUND_PLAT" ]; then
+                PACKAGES+=("$FOUND_PLAT")
+              else
+                echo "::warning::No platforms;android-37* package found in sdkmanager --list; letting Gradle attempt auto-download."
+              fi
             fi
-          else
-            echo "::warning::No platforms;android-37* package found in sdkmanager --list; letting Gradle attempt auto-download with accepted licenses."
+          fi
+          if [ "$HAS_BUILD_TOOLS" = "no" ]; then
+            if echo "$LIST_OUT" | grep -qE '^[[:space:]]*build-tools;37\.0\.0([[:space:]|]|$)'; then
+              PACKAGES+=("build-tools;37.0.0")
+            else
+              FOUND_BT="$(echo "$LIST_OUT" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | sort -u | tail -n 1 || true)"
+              if [ -n "$FOUND_BT" ]; then
+                PACKAGES+=("$FOUND_BT")
+              fi
+            fi
+          fi
+
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            echo "Installing Android SDK packages: ${PACKAGES[*]}"
+            if ! (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"); then
+              echo "::warning::Batch sdkmanager install failed; trying packages individually."
+              for PKG in "${PACKAGES[@]}"; do
+                (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PKG") || \
+                  echo "::warning::sdkmanager could not install $PKG; letting Gradle attempt auto-download."
+              done
+            fi
           fi
 
           accept_licenses || true
