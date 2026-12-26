@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-spiderai-9545ea42-45bc-4af6-9336-b287213f23a2</string>
+    <string name="recaptcha_site_key" translatable="false">6LcQLlEuAAAAAJjQyy6rB3vSqYRzgyfjTNgTG6OX</string>
+</resources>

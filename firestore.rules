@@ -1,0 +1,182 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny everything.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared hardened helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidHex(val) {
+      return val is string && val.size() >= 4 && val.size() <= 9 && val.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             data.assistantName is string && data.assistantName.size() >= 1 && data.assistantName.size() <= 50 &&
+             data.onboardingComplete is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserSettings(data) {
+      return data.themeMode in ['DARK', 'LIGHT', 'SYSTEM'] &&
+             data.accentId in ['emerald', 'teal', 'cyan', 'violet', 'amber', 'rose'] &&
+             data.fontScale is number && data.fontScale >= 0.85 && data.fontScale <= 1.25 &&
+             data.animationLevel in ['OFF', 'LOW', 'FULL'] &&
+             data.hapticsEnabled is bool &&
+             data.soundEnabled is bool &&
+             data.voiceProvider in ['GEMINI', 'ELEVENLABS', 'GROK'] &&
+             data.voiceGender in ['MALE', 'FEMALE'] &&
+             data.selectedVoiceId is string && data.selectedVoiceId.size() >= 1 && data.selectedVoiceId.size() <= 100 &&
+             data.elevenLabsVoiceId is string && data.elevenLabsVoiceId.size() <= 100 &&
+             data.elevenLabsModelId is string && data.elevenLabsModelId.size() <= 100 &&
+             data.grokVoiceName is string && data.grokVoiceName.size() <= 60 &&
+             data.hudPreset is string && data.hudPreset.size() >= 1 && data.hudPreset.size() <= 40 &&
+             isValidHex(data.hudBgHex) &&
+             isValidHex(data.hudGlowHex) &&
+             isValidHex(data.hudGlow2Hex) &&
+             isValidHex(data.hudRingHex) &&
+             isValidHex(data.hudVoiceHex) &&
+             isValidHex(data.hudParticlesHex) &&
+             isValidHex(data.hudTextHex) &&
+             data.hudSizeDp is number && data.hudSizeDp >= 24 && data.hudSizeDp <= 120 &&
+             data.hudOpacity is number && data.hudOpacity >= 0.2 && data.hudOpacity <= 1.0 &&
+             data.hudGlowIntensity is number && data.hudGlowIntensity >= 0.1 && data.hudGlowIntensity <= 1.0 &&
+             data.hudSpeed is number && data.hudSpeed >= 0.2 && data.hudSpeed <= 2.5 &&
+             data.hudShowStatusRing is bool &&
+             data.hudShowBorder is bool &&
+             data.hudShowOrbitalRings is bool &&
+             data.hudRingCount is int && data.hudRingCount >= 1 && data.hudRingCount <= 3 &&
+             data.hudRingThickness is number && data.hudRingThickness >= 0.5 && data.hudRingThickness <= 4.0 &&
+             data.hudParticleDensity is int && data.hudParticleDensity >= 1 && data.hudParticleDensity <= 10 &&
+             data.hudParticleBrightness is number && data.hudParticleBrightness >= 0.2 && data.hudParticleBrightness <= 1.0 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.role in ['USER', 'ASSISTANT'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 24000 &&
+             data.provenance in ['GEMINI', 'ELEVENLABS', 'GROK', 'CODE', 'LOCAL'] &&
+             data.codeMode is bool &&
+             data.draftMode is bool &&
+             data.hiddenFlag is bool &&
+             (!('errorCode' in data) || (data.errorCode is string && data.errorCode.size() <= 80)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'assistantName', 'onboardingComplete', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'assistantName', 'onboardingComplete', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'assistantName', 'onboardingComplete', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- /users/{userId}/settings/{settingId} ---
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         incoming().keys().hasAll([
+                           'themeMode', 'accentId', 'fontScale', 'animationLevel', 'hapticsEnabled', 'soundEnabled',
+                           'voiceProvider', 'voiceGender', 'selectedVoiceId', 'elevenLabsVoiceId', 'elevenLabsModelId',
+                           'grokVoiceName', 'hudPreset', 'hudBgHex', 'hudGlowHex', 'hudGlow2Hex', 'hudRingHex',
+                           'hudVoiceHex', 'hudParticlesHex', 'hudTextHex', 'hudSizeDp', 'hudOpacity',
+                           'hudGlowIntensity', 'hudSpeed', 'hudShowStatusRing', 'hudShowBorder',
+                           'hudShowOrbitalRings', 'hudRingCount', 'hudRingThickness', 'hudParticleDensity',
+                           'hudParticleBrightness', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'themeMode', 'accentId', 'fontScale', 'animationLevel', 'hapticsEnabled', 'soundEnabled',
+                           'voiceProvider', 'voiceGender', 'selectedVoiceId', 'elevenLabsVoiceId', 'elevenLabsModelId',
+                           'grokVoiceName', 'hudPreset', 'hudBgHex', 'hudGlowHex', 'hudGlow2Hex', 'hudRingHex',
+                           'hudVoiceHex', 'hudParticlesHex', 'hudTextHex', 'hudSizeDp', 'hudOpacity',
+                           'hudGlowIntensity', 'hudSpeed', 'hudShowStatusRing', 'hudShowBorder',
+                           'hudShowOrbitalRings', 'hudRingCount', 'hudRingThickness', 'hudParticleDensity',
+                           'hudParticleBrightness', 'updatedAt'
+                         ]) &&
+                         isValidUserSettings(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidUserSettings(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'themeMode', 'accentId', 'fontScale', 'animationLevel', 'hapticsEnabled', 'soundEnabled',
+                           'voiceProvider', 'voiceGender', 'selectedVoiceId', 'elevenLabsVoiceId', 'elevenLabsModelId',
+                           'grokVoiceName', 'hudPreset', 'hudBgHex', 'hudGlowHex', 'hudGlow2Hex', 'hudRingHex',
+                           'hudVoiceHex', 'hudParticlesHex', 'hudTextHex', 'hudSizeDp', 'hudOpacity',
+                           'hudGlowIntensity', 'hudSpeed', 'hudShowStatusRing', 'hudShowBorder',
+                           'hudShowOrbitalRings', 'hudRingCount', 'hudRingThickness', 'hudParticleDensity',
+                           'hudParticleBrightness', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      // --- /users/{userId}/messages/{messageId} ---
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'role', 'content', 'provenance', 'codeMode', 'draftMode', 'hiddenFlag', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'role', 'content', 'provenance', 'codeMode', 'draftMode', 'hiddenFlag', 'errorCode', 'createdAt', 'updatedAt']) &&
+                         isValidChatMessage(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().role == existing().role &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['content', 'draftMode', 'hiddenFlag', 'errorCode', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+    }
+  }
+}

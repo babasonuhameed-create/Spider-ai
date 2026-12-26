@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Spider AI user profile and onboarding names.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
+        "displayName": { "type": "string", "description": "User's chosen name." },
+        "assistantName": { "type": "string", "description": "Customized assistant display name." },
+        "onboardingComplete": { "type": "boolean", "description": "Whether 3-step onboarding finished." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "assistantName", "onboardingComplete", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Cloud-synced theme, voice engine selection, and HUD Studio orb configuration. Third-party API keys are excluded and remain strictly on device.",
+      "type": "object",
+      "properties": {
+        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"] },
+        "accentId": { "type": "string", "enum": ["emerald", "teal", "cyan", "violet", "amber", "rose"] },
+        "fontScale": { "type": "number" },
+        "animationLevel": { "type": "string", "enum": ["OFF", "LOW", "FULL"] },
+        "hapticsEnabled": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "voiceProvider": { "type": "string", "enum": ["GEMINI", "ELEVENLABS", "GROK"] },
+        "voiceGender": { "type": "string", "enum": ["MALE", "FEMALE"] },
+        "selectedVoiceId": { "type": "string" },
+        "elevenLabsVoiceId": { "type": "string" },
+        "elevenLabsModelId": { "type": "string" },
+        "grokVoiceName": { "type": "string" },
+        "hudPreset": { "type": "string" },
+        "hudBgHex": { "type": "string" },
+        "hudGlowHex": { "type": "string" },
+        "hudGlow2Hex": { "type": "string" },
+        "hudRingHex": { "type": "string" },
+        "hudVoiceHex": { "type": "string" },
+        "hudParticlesHex": { "type": "string" },
+        "hudTextHex": { "type": "string" },
+        "hudSizeDp": { "type": "number" },
+        "hudOpacity": { "type": "number" },
+        "hudGlowIntensity": { "type": "number" },
+        "hudSpeed": { "type": "number" },
+        "hudShowStatusRing": { "type": "boolean" },
+        "hudShowBorder": { "type": "boolean" },
+        "hudShowOrbitalRings": { "type": "boolean" },
+        "hudRingCount": { "type": "integer" },
+        "hudRingThickness": { "type": "number" },
+        "hudParticleDensity": { "type": "integer" },
+        "hudParticleBrightness": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "themeMode", "accentId", "fontScale", "animationLevel", "hapticsEnabled", "soundEnabled",
+        "voiceProvider", "voiceGender", "selectedVoiceId", "elevenLabsVoiceId", "elevenLabsModelId",
+        "grokVoiceName", "hudPreset", "hudBgHex", "hudGlowHex", "hudGlow2Hex", "hudRingHex",
+        "hudVoiceHex", "hudParticlesHex", "hudTextHex", "hudSizeDp", "hudOpacity",
+        "hudGlowIntensity", "hudSpeed", "hudShowStatusRing", "hudShowBorder",
+        "hudShowOrbitalRings", "hudRingCount", "hudRingThickness", "hudParticleDensity",
+        "hudParticleBrightness", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message in the user's Spider AI conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this message." },
+        "role": { "type": "string", "enum": ["USER", "ASSISTANT"] },
+        "content": { "type": "string", "description": "Message markdown or plain text content." },
+        "provenance": { "type": "string", "enum": ["GEMINI", "ELEVENLABS", "GROK", "CODE", "LOCAL"] },
+        "codeMode": { "type": "boolean" },
+        "draftMode": { "type": "boolean" },
+        "hiddenFlag": { "type": "boolean" },
+        "errorCode": { "type": "string", "description": "Optional error code when a request failed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "role", "content", "provenance", "codeMode", "draftMode", "hiddenFlag", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user Spider AI profile and onboarding state."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user preferences document (preferences)."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Per-user conversation history with Spider AI."
+    }
+  }
+}
