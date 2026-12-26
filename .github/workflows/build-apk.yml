@@ -52,9 +52,9 @@ jobs:
       - name: Ensure Android SDK 37 and licenses
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER=""
-          if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           elif command -v sdkmanager >/dev/null 2>&1; then
             SDKMANAGER="$(command -v sdkmanager)"
@@ -65,25 +65,72 @@ jobs:
             exit 0
           fi
 
-          echo "Using sdkmanager: $SDKMANAGER"
+          echo "Using sdkmanager: $SDKMANAGER (sdk_root=$SDK_ROOT)"
+
           # Disable pipefail briefly so SIGPIPE from `yes` (exit 141) does not abort the step.
-          set +o pipefail
-          LICENSE_STATUS=0
-          yes | "$SDKMANAGER" --licenses >/dev/null || LICENSE_STATUS=$?
-          set -o pipefail
-          if [ "$LICENSE_STATUS" -ne 0 ]; then
-            echo "::warning::sdkmanager --licenses returned exit code $LICENSE_STATUS; continuing."
+          accept_licenses() {
+            local status=0
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || status=$?
+            set -o pipefail
+            return "$status"
+          }
+
+          if ! accept_licenses; then
+            echo "::warning::Initial sdkmanager --licenses exited non-zero; continuing."
           fi
 
-          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/platforms/android-37" ]; then
+          # Check if either android-37 or android-37.0 is already installed.
+          if [ -d "$SDK_ROOT/platforms/android-37.0" ] || [ -d "$SDK_ROOT/platforms/android-37" ]; then
             echo "Android SDK Platform 37 is already installed."
-          else
-            echo "Installing Android SDK Platform 37 and Build-Tools 37.0.0..."
-            "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0" || {
-              echo "::warning::Exact API 37 / 37.0.0 package install returned non-zero; attempting platform 37 only."
-              "$SDKMANAGER" "platforms;android-37"
-            }
+            exit 0
           fi
+
+          # Refresh cmdline-tools if possible so newer API 37 package names are visible.
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" >/dev/null 2>&1 || true
+          set -o pipefail
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          accept_licenses || true
+
+          # Query available API 37 packages instead of hardcoding a single package string.
+          LIST_OUT="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
+          PLATFORM_PKG=""
+          if echo "$LIST_OUT" | grep -qE '^[[:space:]]*platforms;android-37\.0([[:space:]|]|$)'; then
+            PLATFORM_PKG="platforms;android-37.0"
+          elif echo "$LIST_OUT" | grep -qE '^[[:space:]]*platforms;android-37([[:space:]|]|$)'; then
+            PLATFORM_PKG="platforms;android-37"
+          else
+            PLATFORM_PKG="$(echo "$LIST_OUT" | grep -oE 'platforms;android-37(\.[0-9]+)?' | head -n 1 || true)"
+          fi
+
+          BUILD_TOOLS_PKG=""
+          if echo "$LIST_OUT" | grep -qE '^[[:space:]]*build-tools;37\.0\.0([[:space:]|]|$)'; then
+            BUILD_TOOLS_PKG="build-tools;37.0.0"
+          else
+            BUILD_TOOLS_PKG="$(echo "$LIST_OUT" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | sort -u | tail -n 1 || true)"
+          fi
+
+          echo "Discovered API 37 packages: platform=${PLATFORM_PKG:-<none>} build-tools=${BUILD_TOOLS_PKG:-<none>}"
+
+          if [ -n "$PLATFORM_PKG" ]; then
+            if [ -n "$BUILD_TOOLS_PKG" ]; then
+              if ! (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG" "$BUILD_TOOLS_PKG"); then
+                echo "::warning::Failed installing $PLATFORM_PKG + $BUILD_TOOLS_PKG; trying $PLATFORM_PKG alone."
+                (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG") || \
+                  echo "::warning::sdkmanager could not install $PLATFORM_PKG; letting Gradle attempt auto-download."
+              fi
+            else
+              (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG") || \
+                echo "::warning::sdkmanager could not install $PLATFORM_PKG; letting Gradle attempt auto-download."
+            fi
+          else
+            echo "::warning::No platforms;android-37* package found in sdkmanager --list; letting Gradle attempt auto-download with accepted licenses."
+          fi
+
+          accept_licenses || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v6
